@@ -2,7 +2,7 @@
 svdtools.py - exam cheatsheet helpers for SVD / dimensionality reduction.
 
 Usage in Colab:
-    !wget -q -O svdtools.py https://raw.githubusercontent.com/<USER>/<REPO>/main/svdtools.py
+    !wget -q -O svdtools.py https://raw.githubusercontent.com/ahmetdenizeroz/colab_tools/main/svdtools.py
     import svdtools as st
     help(st)            # lists every function with its docstring
 
@@ -11,7 +11,7 @@ Pass samples='rows' if each ROW is a data point.
 """
 
 import numpy as np
-import matplotlib.pyplot as plt
+
 
 def info(M, tol=None):
     """Print shape, numerical rank and singular values of M. Returns the rank."""
@@ -21,21 +21,6 @@ def info(M, tol=None):
     print("rank :", r)
     print("singular values:", np.round(S[:min(10, len(S))], 6))
     return r
-
-
-def plot_singular_values(M, log=True):
-    """Plot the singular values: the 'elbow' shows the effective rank."""
-    S = np.linalg.svd(M, compute_uv=False)
-    plt.figure()
-    plt.plot(np.arange(1, len(S) + 1), S, "o-")
-    if log:
-        plt.yscale("log")
-    plt.xlabel("index")
-    plt.ylabel("singular value")
-    plt.title("Singular values")
-    plt.grid(True)
-    plt.show()
-    return S
 
 
 # ---------------------------------------------------------------- centering
@@ -72,70 +57,13 @@ def reduce(M, r=None, samples="cols", do_center=False):
     return Y, basis, S, mu
 
 
-def reconstruct(Y, basis, mu=None, samples="cols"):
-    """Go back from reduced coordinates Y to the original space."""
-    X = basis @ Y if samples == "cols" else Y @ basis
-    return X if mu is None else X + mu
-
-
-def low_rank(M, r):
+def low_rank_estimation(M, r):
     """Best rank-r approximation of M (same shape as M)."""
     U, S, VT = np.linalg.svd(M, full_matrices=False)
     return (U[:, :r] * S[:r]) @ VT[:r]
 
 
 def rel_error(M, Mhat):
-    """Relative Frobenius error ||M - Mhat|| / ||M||."""
+    """Relative Frobenius error ||M - Mhat|| / ||M||.
+    0 = identical, 0.05 = Mhat is off by about 5% of M's size."""
     return np.linalg.norm(M - Mhat) / np.linalg.norm(M)
-
-
-# ---------------------------------------------------------------- plotting
-def flip(Y, x=False, y=False, swap=False, samples="cols"):
-    """Fix SVD sign ambiguity / orientation of 2-D points.
-    x=True mirrors left-right, y=True mirrors up-down, swap=True swaps axes."""
-    Y = Y.copy() if samples == "cols" else Y.T.copy()
-    if swap:
-        Y = Y[[1, 0]]
-    if x:
-        Y[0] = -Y[0]
-    if y:
-        Y[1] = -Y[1]
-    return Y if samples == "cols" else Y.T
-
-
-def plot2d(Y, samples="cols", s=5, title=None):
-    """Scatter 2-D points with equal axis scaling (text/shapes keep their form)."""
-    P = Y if samples == "cols" else Y.T
-    plt.figure()
-    plt.scatter(P[0], P[1], s=s)
-    plt.axis("equal")
-    if title:
-        plt.title(title)
-    plt.show()
-
-
-def plot3d(Y, samples="cols", s=5, title=None):
-    """Scatter 3-D points."""
-    P = Y if samples == "cols" else Y.T
-    fig = plt.figure()
-    ax = fig.add_subplot(projection="3d")
-    ax.scatter(P[0], P[1], P[2], s=s)
-    if title:
-        ax.set_title(title)
-    plt.show()
-
-
-# ---------------------------------------------------------------- one-liner
-def quick(M, samples="cols", do_center=False, flip_x=False, flip_y=False):
-    """Everything at once: info -> reduce to rank -> plot (2-D or 3-D)."""
-    info(M)
-    Y, basis, S, mu = reduce(M, samples=samples, do_center=do_center)
-    Y = flip(Y, x=flip_x, y=flip_y, samples=samples)
-    k = Y.shape[0] if samples == "cols" else Y.shape[1]
-    if k == 2:
-        plot2d(Y, samples=samples)
-    elif k == 3:
-        plot3d(Y, samples=samples)
-    else:
-        print(f"reduced dimension is {k}; plot manually")
-    return Y
