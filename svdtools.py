@@ -223,3 +223,157 @@ def accuracy(true_labels, labels):
         mapped = np.array([perm[np.searchsorted(ks, x)] for x in p])
         best = max(best, np.mean(mapped == t))
     return best
+
+
+# ---------------------------------------------------------------- plotting
+def plot_data(M, labels=None, counts=None, title="Data", samples="cols",
+              interactive=True, auto_reduce=True, size=3, show=True):
+    """Scatter plot of 2-D or 3-D data, optionally colored by group.
+
+    M        : data, each column is a point (samples='rows' if rows are points)
+    labels   : one label per point, e.g. the output of segment_subspaces
+    counts   : block sizes instead of labels, e.g. [100, 50, 120]
+               (first 100 points = group 0, next 50 = group 1, ...), like CData's NoColor3D
+    interactive : 3-D with plotly (rotatable); False -> matplotlib
+    auto_reduce : more than 3 rows -> project to the top 3 singular directions first
+    2-D plots use equal axis scaling and 3-D plots use real proportions,
+    so shapes and text aren't stretched.
+    Returns the figure (show=False to only build it).
+    """
+    import matplotlib.pyplot as plt
+    P = np.asarray(M, dtype=float)
+    if samples == "rows":
+        P = P.T
+    if P.ndim != 2:
+        raise ValueError("M must be a 2-D array")
+    n = P.shape[1]
+
+    if counts is not None:
+        if sum(counts) != n:
+            raise ValueError(f"counts add up to {sum(counts)}, but there are {n} points")
+        labels = np.repeat(np.arange(len(counts)), counts)
+    labels = np.zeros(n, int) if labels is None else np.asarray(labels)
+    if len(labels) != n:
+        raise ValueError(f"{len(labels)} labels for {n} points")
+    groups = np.unique(labels)
+
+    d = P.shape[0]
+    if d > 3:
+        if not auto_reduce:
+            raise ValueError(f"data is {d}-D; use reduce() first or auto_reduce=True")
+        k = min(3, np.linalg.matrix_rank(P))
+        U, S, VT = np.linalg.svd(P, full_matrices=False)
+        P = U[:, :k].T @ P
+        print(f"data was {d}-D; plotting its projection onto the top {k} singular directions")
+        d = k
+    if d == 1:
+        P = np.vstack([P, np.zeros(n)])
+        d = 2
+
+    names = [f"group {g}" for g in groups] if len(groups) > 1 else ["data"]
+
+    if d == 2:
+        fig, ax = plt.subplots()
+        for g, name in zip(groups, names):
+            m = labels == g
+            ax.scatter(P[0, m], P[1, m], s=size * 3, label=name)
+        ax.set_aspect("equal", adjustable="datalim")
+        ax.set_xlabel("X"); ax.set_ylabel("Y"); ax.set_title(title)
+        ax.grid(True)
+        if len(groups) > 1:
+            ax.legend()
+        if show:
+            plt.show()
+        return fig
+
+    # d == 3
+    if interactive:
+        try:
+            import plotly.graph_objects as go
+            traces = [go.Scatter3d(x=P[0, labels == g], y=P[1, labels == g],
+                                   z=P[2, labels == g], name=name,
+                                   mode="markers", marker=dict(size=size))
+                      for g, name in zip(groups, names)]
+            fig = go.Figure(data=traces)
+            fig.update_layout(title=dict(text=title, x=0.5),
+                              scene=dict(aspectmode="data"))
+            if show:
+                fig.show()
+            return fig
+        except ImportError:
+            print("plotly not available, using matplotlib")
+    fig = plt.figure()
+    ax = fig.add_subplot(projection="3d")
+    for g, name in zip(groups, names):
+        m = labels == g
+        ax.scatter(P[0, m], P[1, m], P[2, m], s=size * 3, label=name)
+    ax.set_box_aspect(np.ptp(P, axis=1) + 1e-12)
+    ax.set_xlabel("X"); ax.set_ylabel("Y"); ax.set_zlabel("Z"); ax.set_title(title)
+    if len(groups) > 1:
+        ax.legend()
+    if show:
+        plt.show()
+    return fig
+
+
+# ---------------------------------------------------------------- CUR
+def CUR(M, r, c=None, method="leverage", return_parts=False, seed=None):
+    """Rank-r approximation of M built from ACTUAL columns and rows of M.
+
+    M ~ C @ U @ R
+        C = c columns of M   (m x c)
+        R = c rows of M      (c x n)
+        U = small c x c linking matrix, truncated to rank r
+    Unlike SVD, C and R are real data (interpretable), but the result is a bit
+    less accurate than low_rank_estimation(M, r), which is the best possible.
+
+    r      : target rank
+    c      : how many columns/rows to pick (default: min(2r, size); must be >= r)
+             more columns/rows -> more accurate
+    method : how to pick them
+        'leverage' - columns/rows that matter most for the top-r singular
+                     vectors are more likely to be picked (most accurate)
+        'norm'     - probability proportional to squared length
+                     (classic CUR, no SVD needed)
+        'uniform'  - completely random
+    return_parts=True -> returns (RES, C, U, R, col_idx, row_idx)
+    """
+    rng = np.random.default_rng(seed)
+    M = np.asarray(M, dtype=float)
+    m, n = M.shape
+    if not 0 < r <= min(m, n):
+        raise ValueError(f"r must be between 1 and {min(m, n)}")
+    if c is None:
+        c = min(2 * r, m, n)
+    c = int(min(max(c, r), m, n))
+
+    if method == "leverage":
+        U_, S_, VT_ = np.linalg.svd(M, full_matrices=False)
+        pc = np.sum(VT_[:r] ** 2, axis=0)        # column leverage scores
+        pr = np.sum(U_[:, :r] ** 2, axis=1)      # row leverage scores
+    elif method == "norm":
+        pc = np.sum(M ** 2, axis=0)
+        pr = np.sum(M ** 2, axis=1)
+    elif method == "uniform":
+        pc, pr = np.ones(n), np.ones(m)
+    else:
+        raise ValueError("method must be 'leverage', 'norm' or 'uniform'")
+
+    def pick(p, size, k):
+        p = p + 1e-12                            # avoid zero probabilities
+        return np.sort(rng.choice(size, k, replace=False, p=p / p.sum()))
+
+    col_idx, row_idx = pick(pc, n, c), pick(pr, m, c)
+    C, R = M[:, col_idx], M[row_idx, :]
+
+    # best rank-r matrix whose columns lie in span(C) and rows in span(R):
+    # orthonormal bases Qc, Qr -> squeeze M into them -> keep top r -> expand back
+    Qc, _ = np.linalg.qr(C)                    # m x c
+    Qr, _ = np.linalg.qr(R.T)                  # n x c
+    core = Qc.T @ M @ Qr                       # c x c
+    cu, cs, cvt = np.linalg.svd(core)
+    RES = Qc @ ((cu[:, :r] * cs[:r]) @ cvt[:r]) @ Qr.T
+    U = np.linalg.pinv(C) @ RES @ np.linalg.pinv(R)   # so that RES = C @ U @ R
+    if return_parts:
+        return RES, C, U, R, col_idx, row_idx
+    return RES
