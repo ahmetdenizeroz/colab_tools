@@ -13,22 +13,6 @@ Pass samples='rows' if each ROW is a data point.
 import numpy as np
 import matplotlib.pyplot as plt
 
-
-# ---------------------------------------------------------------- loading
-def load(path_or_url):
-    """Load a .npy file from a local path or a URL (downloads it with wget)."""
-    import os
-    import subprocess
-    if path_or_url.startswith("http"):
-        fname = path_or_url.split("/")[-1]
-        subprocess.run(["wget", "-q", "-O", fname, path_or_url], check=True)
-        path_or_url = fname
-    if not os.path.exists(path_or_url):
-        raise FileNotFoundError(path_or_url)
-    return np.load(path_or_url)
-
-
-# ---------------------------------------------------------------- inspect
 def info(M, tol=None):
     """Print shape, numerical rank and singular values of M. Returns the rank."""
     S = np.linalg.svd(M, compute_uv=False)
@@ -55,7 +39,7 @@ def plot_singular_values(M, log=True):
 
 
 # ---------------------------------------------------------------- centering
-def center(M, samples="cols"):
+def zero_mean(M, samples="cols"):
     """Subtract the mean data point. Returns (Mc, mu).
     samples='cols' -> mu has shape (d, 1); samples='rows' -> mu has shape (1, d)."""
     axis = 1 if samples == "cols" else 0
@@ -75,7 +59,7 @@ def reduce(M, r=None, samples="cols", do_center=False):
     """
     mu = None
     if do_center:
-        M, mu = center(M, samples)
+        M, mu = zero_mean(M, samples)
     if r is None:
         r = np.linalg.matrix_rank(M)
     U, S, VT = np.linalg.svd(M, full_matrices=False)
